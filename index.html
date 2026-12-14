@@ -58,15 +58,15 @@ nav button{flex:1;max-width:180px;background:none;border:0;color:#aaa;padding:8p
 <section id="import" class="view">
   <div class="section" style="margin-top:4px">履歴を取り込む</div>
   <div class="panel">
-    <p style="margin-top:0">Google Takeoutからダウンロードした <b>watch-history.json</b> を選択してください。</p>
+    <p style="margin-top:0">Google Takeoutからダウンロードした <b>watch-history.html</b> または <b>watch-history.json</b> を選択してください。</p>
     <ol class="small" style="padding-left:20px;line-height:1.8">
       <li><a href="https://takeout.google.com/" target="_blank" rel="noopener" style="color:#ff7777">Google Takeout</a> を開く</li>
       <li>「すべて選択を解除」→「YouTube と YouTube Music」を選択</li>
-      <li>履歴だけを選び、形式をJSONにしてエクスポート</li>
-      <li>ZIPを展開し、history/watch-history.jsonを選択</li>
+      <li>履歴だけを選んでエクスポート</li>
+      <li>ZIPを展開し、history/watch-history.html（または .json）を選択</li>
     </ol>
-    <label class="btn" for="importFile" style="display:inline-block">JSONファイルを選択</label>
-    <input id="importFile" type="file" accept=".json,application/json">
+    <label class="btn" for="importFile" style="display:inline-block">履歴ファイルを選択（HTML / JSON）</label>
+    <input id="importFile" type="file" accept=".html,.htm,.json,text/html,application/json">
     <div id="importStatus" class="small" style="margin-top:12px"></div>
   </div>
   <div class="section">データ管理</div>
@@ -96,7 +96,7 @@ function openDB(){return new Promise((resolve,reject)=>{const r=indexedDB.open(D
 function allEvents(){return new Promise((resolve,reject)=>{const r=db.transaction(STORE).objectStore(STORE).getAll();r.onsuccess=()=>resolve(r.result||[]);r.onerror=()=>reject(r.error)})}
 function putMany(rows){return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,'readwrite'),s=tx.objectStore(STORE);rows.forEach(x=>s.put(x));tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)})}
 function clearAll(){return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).clear();tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)})}
-function videoId(url){try{return new URL(url).searchParams.get('v')||new URL(url).pathname.split('/').filter(Boolean).pop()||''}catch{return ''}}
+function videoId(url){try{const u=new URL(url);if(u.hostname.includes('youtu.be'))return u.pathname.split('/').filter(Boolean)[0]||'';return u.searchParams.get('v')||u.pathname.split('/').filter(Boolean).pop()||''}catch{return ''}}
 function parseEntry(e){
  if(!e||!e.time||!e.title)return null;
  const raw=e.title.replace(/^\uFEFF/,'').trim();
@@ -111,6 +111,58 @@ function parseEntry(e){
  const key=[date.toISOString(),id||url,title].join('|');
  return {key,videoId:id,title,channelName:ch?.name||'',channelUrl:ch?.url||'',url,watchedAt:date.toISOString(),source:e.header||'YouTube'};
 }
+function parseTakeoutDate(text){
+ const clean=text.replace(/\s+/g,' ').trim();
+ const jp=clean.match(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+ if(jp){
+  const d=new Date(Number(jp[1]),Number(jp[2])-1,Number(jp[3]),Number(jp[4]),Number(jp[5]),Number(jp[6]||0));
+  if(!Number.isNaN(d.getTime()))return d;
+ }
+ const slash=clean.match(/(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+ if(slash){
+  const d=new Date(Number(slash[1]),Number(slash[2])-1,Number(slash[3]),Number(slash[4]),Number(slash[5]),Number(slash[6]||0));
+  if(!Number.isNaN(d.getTime()))return d;
+ }
+ const en=clean.match(/([A-Z][a-z]{2}\s+\d{1,2},\s*\d{4},?\s+\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?(?:\s*[A-Z]{2,5})?)/i);
+ if(en){
+  const d=new Date(en[1]);
+  if(!Number.isNaN(d.getTime()))return d;
+ }
+ return null;
+}
+function parseHtmlHistory(htmlText){
+ const doc=new DOMParser().parseFromString(htmlText,'text/html');
+ const cells=[...doc.querySelectorAll('.content-cell')];
+ const targets=cells.length?cells:[...doc.querySelectorAll('.outer-cell, .mdl-grid')];
+ const fallbackLinks=targets.length?[]:[...doc.querySelectorAll('a[href*="youtube.com/watch"], a[href*="youtu.be/"]')];
+ const boxes=targets.length?targets:fallbackLinks.map(a=>a.closest('div')||a.parentElement).filter(Boolean);
+ const seen=new Set(), rows=[];
+ for(const box of boxes){
+  if(!box||seen.has(box))continue;
+  seen.add(box);
+  const fullText=(box.textContent||'').replace(/\s+/g,' ').trim();
+  if(!/(Watched|視聴しました|視聴した)/i.test(fullText))continue;
+  const links=[...box.querySelectorAll('a[href]')];
+  const vidLink=links.find(a=>/youtube\.com\/(watch|shorts\/)|youtu\.be\//i.test(a.href));
+  if(!vidLink)continue;
+  const chLink=links.find(a=>a!==vidLink&&/youtube\.com\/(channel\/|@|c\/|user\/)/i.test(a.href));
+  const rawTitle=(vidLink.textContent||'').replace(/^\uFEFF/,'').trim();
+  const title=rawTitle.replace(/^(Watched|視聴しました|視聴した)\s*/i,'').trim()||rawTitle;
+  if(!title)continue;
+  const url=vidLink.href;
+  const id=videoId(url);
+  const parsedDate=parseTakeoutDate(fullText);
+  if(!parsedDate)continue;
+  const watchedAt=parsedDate.toISOString();
+  const channelName=(chLink?.textContent||'').trim();
+  const channelUrl=chLink?.href||'';
+  const headerEl=box.closest('.outer-cell')?.querySelector('.header-cell');
+  const source=(headerEl?.textContent||'YouTube').replace(/\s+/g,' ').trim()||'YouTube';
+  const key=[watchedAt,id||url,title].join('|');
+  rows.push({key,videoId:id,title,channelName,channelUrl,url,watchedAt,source});
+ }
+ return rows;
+}
 function fmt(d){return new Intl.DateTimeFormat('ja-JP',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).format(new Date(d))}
 function localDate(d){const x=new Date(d);return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`}
 function toast(t){const el=$('toast');el.textContent=t;el.style.display='block';setTimeout(()=>el.style.display='none',2800)}
@@ -123,7 +175,7 @@ async function render(){const data=(await allEvents()).sort((a,b)=>b.watchedAt.l
  $('total').textContent=data.length.toLocaleString('ja-JP');$('monthTotal').textContent=data.filter(x=>x.watchedAt.startsWith(month)).length.toLocaleString('ja-JP');$('daysTotal').textContent=new Set(data.map(x=>localDate(x.watchedAt))).size.toLocaleString('ja-JP');$('channelsTotal').textContent=new Set(data.map(x=>x.channelName).filter(Boolean)).size.toLocaleString('ja-JP');
  bars($('topChannels'),countBy(data,x=>x.channelName||'チャンネル情報なし'));
  const hours=Array.from({length:24},(_,h)=>[`${String(h).padStart(2,'0')}時`,0]);data.forEach(x=>hours[new Date(x.watchedAt).getHours()][1]++);bars($('hours'),hours,24);
- $('recent').innerHTML=data.length?data.slice(0,5).map(itemHTML).join(''):'<div class="empty">まだ履歴がありません。取り込みタブからJSONを読み込んでね。</div>';
+ $('recent').innerHTML=data.length?data.slice(0,5).map(itemHTML).join(''):'<div class="empty">まだ履歴がありません。取り込みタブからHTMLまたはJSONを読み込んでね。</div>';
  await renderHistory(data);
 }
 async function renderHistory(data){data=data||await allEvents();const q=$('q').value.trim().toLowerCase(),from=$('from').value,to=$('to').value;
@@ -132,7 +184,7 @@ async function renderHistory(data){data=data||await allEvents();const q=$('q').v
  $('historyList').innerHTML=filtered.length?filtered.slice(0,500).map(itemHTML).join(''):'<div class="empty">該当する履歴がありません</div>';
  if(filtered.length>500)$('resultCount').textContent+=`（表示は最新500件まで）`;
 }
-$('importFile').addEventListener('change',async ev=>{const f=ev.target.files[0];if(!f)return;$('importStatus').textContent='読み込み中…';try{const parsed=JSON.parse(await f.text());if(!Array.isArray(parsed))throw new Error('JSONの形式が配列ではありません');const isBackup=parsed.length>0&&parsed[0].watchedAt&&parsed[0].key;const rows=isBackup?parsed.filter(x=>x&&x.key&&x.watchedAt&&x.title):parsed.map(parseEntry).filter(Boolean);if(!rows.length)throw new Error('視聴履歴が見つかりません。watch-history.jsonを選択してください');const before=(await allEvents()).length;await putMany(rows);const after=(await allEvents()).length;const added=after-before;$('importStatus').textContent=`取り込み完了：対象 ${rows.length.toLocaleString()} 件／新規追加 ${added.toLocaleString()} 件／重複など ${Math.max(0,rows.length-added).toLocaleString()} 件`;toast(`${added}件の履歴を追加しました`);await render()}catch(err){$('importStatus').textContent='エラー：'+err.message;toast('ファイルを読み込めませんでした')}ev.target.value=''});
+$('importFile').addEventListener('change',async ev=>{const f=ev.target.files[0];if(!f)return;$('importStatus').textContent='読み込み中…';try{const text=await f.text();const trimmed=text.replace(/^\uFEFF/,'').trim();const isHtml=/\.html?$/i.test(f.name)||trimmed.startsWith('<');let rows=[];if(isHtml){rows=parseHtmlHistory(trimmed)}else{const parsed=JSON.parse(trimmed);if(!Array.isArray(parsed))throw new Error('JSONの形式が配列ではありません');const isBackup=parsed.length>0&&parsed[0].watchedAt&&parsed[0].key;rows=isBackup?parsed.filter(x=>x&&x.key&&x.watchedAt&&x.title):parsed.map(parseEntry).filter(Boolean)}if(!rows.length)throw new Error('視聴履歴が見つかりません。watch-history.html または watch-history.json を選択してください');const before=(await allEvents()).length;await putMany(rows);const after=(await allEvents()).length;const added=after-before;$('importStatus').textContent=`取り込み完了：対象 ${rows.length.toLocaleString()} 件／新規追加 ${added.toLocaleString()} 件／重複など ${Math.max(0,rows.length-added).toLocaleString()} 件`;toast(`${added}件の履歴を追加しました`);await render()}catch(err){$('importStatus').textContent='エラー：'+err.message;toast('ファイルを読み込めませんでした')}ev.target.value=''});
 $('q').addEventListener('input',()=>renderHistory());$('from').addEventListener('change',()=>renderHistory());$('to').addEventListener('change',()=>renderHistory());
 function download(name,content,type){const blob=new Blob([content],{type}),a=document.createElement('a'),u=URL.createObjectURL(blob);a.href=u;a.download=name;a.click();URL.revokeObjectURL(u)}
 $('exportJson').onclick=async()=>download('playback-logger-backup.json',JSON.stringify(await allEvents(),null,2),'application/json');
