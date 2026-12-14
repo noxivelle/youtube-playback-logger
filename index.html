@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#171717">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Playback Logger">
+<link rel="manifest" href="manifest.webmanifest">
+<title>YouTube Playback Logger</title>
+<style>
+:root{color-scheme:dark;--bg:#101010;--panel:#1b1b1b;--panel2:#242424;--line:#333;--muted:#aaa;--text:#f4f4f4;--accent:#ff4545;--green:#7dd3a7}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+header{padding:22px 18px 14px;position:sticky;top:0;background:#101010ee;backdrop-filter:blur(12px);z-index:3;border-bottom:1px solid var(--line)}
+h1{font-size:21px;margin:0;font-weight:750;letter-spacing:.2px}.sub{font-size:12px;color:var(--muted);margin-top:3px}
+main{max-width:900px;margin:auto;padding:16px 14px 90px}.notice{background:#282018;border:1px solid #5b422a;color:#f2d5b3;border-radius:13px;padding:12px 14px;font-size:13px;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}.stat,.panel{background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:14px}.stat small{color:var(--muted);display:block}.stat strong{font-size:26px;display:block;margin-top:3px}.section{font-size:16px;font-weight:700;margin:22px 2px 10px}
+.actions{display:flex;gap:8px;flex-wrap:wrap}.btn{border:0;border-radius:11px;padding:11px 14px;background:var(--accent);color:white;font-weight:700;font-size:14px;cursor:pointer}.btn.secondary{background:var(--panel2);border:1px solid var(--line);color:var(--text)}.btn:disabled{opacity:.5}
+input,select{width:100%;min-width:0;background:#111;border:1px solid #444;border-radius:10px;padding:11px;color:var(--text);font-size:14px}
+.filters{display:grid;grid-template-columns:1fr 1fr;gap:8px}.filters .wide{grid-column:1/-1}
+.row{display:flex;gap:12px;align-items:flex-start;padding:13px 2px;border-bottom:1px solid var(--line)}.row:last-child{border-bottom:0}
+.thumb{width:112px;aspect-ratio:16/9;border-radius:9px;object-fit:cover;background:#333;flex:none}.meta{min-width:0;flex:1}.title{font-weight:650;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.channel{color:#ccc;font-size:13px;margin-top:5px}.date{color:var(--muted);font-size:12px;margin-top:4px}.pill{font-size:11px;color:#ddd;background:#333;padding:2px 7px;border-radius:99px;margin-left:5px}
+.empty{text-align:center;color:var(--muted);padding:35px 10px}.small{font-size:12px;color:var(--muted)}.barlist{display:grid;gap:9px}.baritem{display:grid;grid-template-columns:minmax(90px,1fr) 2fr 35px;gap:8px;align-items:center;font-size:13px}.bar{height:9px;background:#333;border-radius:9px;overflow:hidden}.bar i{display:block;height:100%;background:var(--accent);border-radius:9px}
+nav{position:fixed;bottom:0;left:0;right:0;background:#171717f2;border-top:1px solid var(--line);display:flex;justify-content:center;gap:4px;padding:8px 8px calc(8px + env(safe-area-inset-bottom));z-index:5}
+nav button{flex:1;max-width:180px;background:none;border:0;color:#aaa;padding:8px 4px;border-radius:9px;font-size:12px}nav button.active{background:#333;color:white}
+.view{display:none}.view.active{display:block}
+#importFile{display:none}.toast{position:fixed;left:50%;bottom:85px;transform:translateX(-50%);background:#eee;color:#111;padding:10px 15px;border-radius:10px;z-index:10;display:none;max-width:90%;font-size:13px}
+@media(min-width:650px){.grid{grid-template-columns:repeat(4,1fr)}.filters{grid-template-columns:2fr 1fr 1fr}.row{padding:15px 5px}.thumb{width:145px}}
+</style>
+</head>
+<body>
+<header><h1>▶ YouTube Playback Logger</h1><div class="sub">自分だけの視聴履歴・再生ログ</div></header>
+<main>
+<div class="notice">このアプリはGoogle Takeoutの履歴ファイルを端末内で読み込みます。ファイルは外部サーバーへ送信しません。リアルタイムの再生検知ではなく、Takeoutに記録された視聴イベントを管理します。</div>
+<section id="dashboard" class="view active">
+  <div class="grid">
+    <div class="stat"><small>視聴イベント数</small><strong id="total">0</strong></div>
+    <div class="stat"><small>今月の視聴数</small><strong id="monthTotal">0</strong></div>
+    <div class="stat"><small>記録された日数</small><strong id="daysTotal">0</strong></div>
+    <div class="stat"><small>チャンネル数</small><strong id="channelsTotal">0</strong></div>
+  </div>
+  <div class="section">よく見るチャンネル</div><div class="panel barlist" id="topChannels"><div class="empty">履歴を取り込むと集計されます</div></div>
+  <div class="section">時間帯別の視聴数</div><div class="panel barlist" id="hours"></div>
+  <div class="section">最近の視聴</div><div class="panel" id="recent"></div>
+</section>
+<section id="history" class="view">
+  <div class="section" style="margin-top:4px">視聴履歴</div>
+  <div class="panel">
+    <div class="filters">
+      <input class="wide" id="q" placeholder="動画タイトル・チャンネル名で検索">
+      <input id="from" type="date" aria-label="開始日"><input id="to" type="date" aria-label="終了日">
+    </div>
+    <div class="small" id="resultCount" style="margin-top:10px"></div>
+  </div>
+  <div class="panel" id="historyList" style="margin-top:10px"></div>
+</section>
+<section id="import" class="view">
+  <div class="section" style="margin-top:4px">履歴を取り込む</div>
+  <div class="panel">
+    <p style="margin-top:0">Google Takeoutからダウンロードした <b>watch-history.json</b> を選択してください。</p>
+    <ol class="small" style="padding-left:20px;line-height:1.8">
+      <li><a href="https://takeout.google.com/" target="_blank" rel="noopener" style="color:#ff7777">Google Takeout</a> を開く</li>
+      <li>「すべて選択を解除」→「YouTube と YouTube Music」を選択</li>
+      <li>履歴だけを選び、形式をJSONにしてエクスポート</li>
+      <li>ZIPを展開し、history/watch-history.jsonを選択</li>
+    </ol>
+    <label class="btn" for="importFile" style="display:inline-block">JSONファイルを選択</label>
+    <input id="importFile" type="file" accept=".json,application/json">
+    <div id="importStatus" class="small" style="margin-top:12px"></div>
+  </div>
+  <div class="section">データ管理</div>
+  <div class="panel">
+    <div class="actions">
+      <button class="btn secondary" id="exportJson">バックアップJSON</button>
+      <button class="btn secondary" id="exportCsv">CSVを書き出す</button>
+    </div>
+    <p class="small">バックアップJSONは、このアプリに再取り込みできます。CSVはExcelやスプレッドシートで開けます。</p>
+    <div class="actions"><button class="btn secondary" id="clearData" style="color:#ff9999">全履歴を削除</button></div>
+  </div>
+  <div class="section">記録について</div>
+  <div class="panel small">Google Takeoutの履歴は「視聴した」というイベント記録です。動画を何分見たか、正確な再生終了時刻、途中で離脱したかどうかは通常含まれません。履歴が一時停止中・削除済み・ログアウト状態の視聴は取り込めない場合があります。</div>
+</section>
+</main>
+<nav>
+<button class="active" data-tab="dashboard">⌂ ホーム</button>
+<button data-tab="history">▤ 履歴</button>
+<button data-tab="import">⇧ 取り込み</button>
+</nav>
+<div class="toast" id="toast"></div>
+<script>
+const DB_NAME='PlaybackLoggerDB', STORE='events';
+let db;
+const $=id=>document.getElementById(id);
+function openDB(){return new Promise((resolve,reject)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>{const d=r.result;if(!d.objectStoreNames.contains(STORE)){const s=d.createObjectStore(STORE,{keyPath:'key'});s.createIndex('watchedAt','watchedAt')}};r.onsuccess=()=>{db=r.result;resolve(db)};r.onerror=()=>reject(r.error)})}
+function allEvents(){return new Promise((resolve,reject)=>{const r=db.transaction(STORE).objectStore(STORE).getAll();r.onsuccess=()=>resolve(r.result||[]);r.onerror=()=>reject(r.error)})}
+function putMany(rows){return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,'readwrite'),s=tx.objectStore(STORE);rows.forEach(x=>s.put(x));tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)})}
+function clearAll(){return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).clear();tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)})}
+function videoId(url){try{return new URL(url).searchParams.get('v')||new URL(url).pathname.split('/').filter(Boolean).pop()||''}catch{return ''}}
+function parseEntry(e){
+ if(!e||!e.time||!e.title)return null;
+ const raw=e.title.replace(/^\uFEFF/,'').trim();
+ if(!/^(Watched|視聴しました|視聴した|Watched a video)/i.test(raw))return null;
+ const title=raw.replace(/^(Watched|視聴しました|視聴した)\s*/i,'').trim()||raw;
+ const url=e.titleUrl||'';
+ const subs=Array.isArray(e.subtitles)?e.subtitles:[];
+ const ch=subs.find(x=>x&&x.name);
+ const date=new Date(e.time);
+ if(Number.isNaN(date.getTime()))return null;
+ const id=videoId(url);
+ const key=[date.toISOString(),id||url,title].join('|');
+ return {key,videoId:id,title,channelName:ch?.name||'',channelUrl:ch?.url||'',url,watchedAt:date.toISOString(),source:e.header||'YouTube'};
+}
+function fmt(d){return new Intl.DateTimeFormat('ja-JP',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).format(new Date(d))}
+function localDate(d){const x=new Date(d);return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`}
+function toast(t){const el=$('toast');el.textContent=t;el.style.display='block';setTimeout(()=>el.style.display='none',2800)}
+function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function thumb(x){return x.videoId?`https://i.ytimg.com/vi/${encodeURIComponent(x.videoId)}/mqdefault.jpg`:''}
+function itemHTML(x){return `<div class="row">${x.videoId?`<img class="thumb" loading="lazy" src="${thumb(x)}" onerror="this.style.visibility='hidden'">`:`<div class="thumb"></div>`}<div class="meta"><div class="title">${esc(x.title)}</div><div class="channel">${esc(x.channelName||'チャンネル情報なし')} <span class="pill">${esc(x.source||'YouTube')}</span></div><div class="date">${fmt(x.watchedAt)}</div>${x.url?`<div class="date"><a href="${esc(x.url)}" target="_blank" rel="noopener" style="color:#ff7777">動画を開く ↗</a></div>`:''}</div></div>`}
+function countBy(arr,fn){const m=new Map();arr.forEach(x=>{const k=fn(x);m.set(k,(m.get(k)||0)+1)});return [...m.entries()].sort((a,b)=>b[1]-a[1])}
+function bars(el,items,max=8){const top=items.slice(0,max);if(!top.length){el.innerHTML='<div class="empty">データがありません</div>';return}const mx=top[0][1];el.innerHTML=top.map(([n,v])=>`<div class="baritem"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(n)}</span><div class="bar"><i style="width:${Math.max(2,v/mx*100)}%"></i></div><b>${v}</b></div>`).join('')}
+async function render(){const data=(await allEvents()).sort((a,b)=>b.watchedAt.localeCompare(a.watchedAt));const now=new Date(),month=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');
+ $('total').textContent=data.length.toLocaleString('ja-JP');$('monthTotal').textContent=data.filter(x=>x.watchedAt.startsWith(month)).length.toLocaleString('ja-JP');$('daysTotal').textContent=new Set(data.map(x=>localDate(x.watchedAt))).size.toLocaleString('ja-JP');$('channelsTotal').textContent=new Set(data.map(x=>x.channelName).filter(Boolean)).size.toLocaleString('ja-JP');
+ bars($('topChannels'),countBy(data,x=>x.channelName||'チャンネル情報なし'));
+ const hours=Array.from({length:24},(_,h)=>[`${String(h).padStart(2,'0')}時`,0]);data.forEach(x=>hours[new Date(x.watchedAt).getHours()][1]++);bars($('hours'),hours,24);
+ $('recent').innerHTML=data.length?data.slice(0,5).map(itemHTML).join(''):'<div class="empty">まだ履歴がありません。取り込みタブからJSONを読み込んでね。</div>';
+ await renderHistory(data);
+}
+async function renderHistory(data){data=data||await allEvents();const q=$('q').value.trim().toLowerCase(),from=$('from').value,to=$('to').value;
+ const filtered=data.filter(x=>(!q||(x.title+' '+x.channelName).toLowerCase().includes(q))&&(!from||localDate(x.watchedAt)>=from)&&(!to||localDate(x.watchedAt)<=to)).sort((a,b)=>b.watchedAt.localeCompare(a.watchedAt));
+ $('resultCount').textContent=`${filtered.length.toLocaleString('ja-JP')} 件`;
+ $('historyList').innerHTML=filtered.length?filtered.slice(0,500).map(itemHTML).join(''):'<div class="empty">該当する履歴がありません</div>';
+ if(filtered.length>500)$('resultCount').textContent+=`（表示は最新500件まで）`;
+}
+$('importFile').addEventListener('change',async ev=>{const f=ev.target.files[0];if(!f)return;$('importStatus').textContent='読み込み中…';try{const parsed=JSON.parse(await f.text());if(!Array.isArray(parsed))throw new Error('JSONの形式が配列ではありません');const isBackup=parsed.length>0&&parsed[0].watchedAt&&parsed[0].key;const rows=isBackup?parsed.filter(x=>x&&x.key&&x.watchedAt&&x.title):parsed.map(parseEntry).filter(Boolean);if(!rows.length)throw new Error('視聴履歴が見つかりません。watch-history.jsonを選択してください');const before=(await allEvents()).length;await putMany(rows);const after=(await allEvents()).length;const added=after-before;$('importStatus').textContent=`取り込み完了：対象 ${rows.length.toLocaleString()} 件／新規追加 ${added.toLocaleString()} 件／重複など ${Math.max(0,rows.length-added).toLocaleString()} 件`;toast(`${added}件の履歴を追加しました`);await render()}catch(err){$('importStatus').textContent='エラー：'+err.message;toast('ファイルを読み込めませんでした')}ev.target.value=''});
+$('q').addEventListener('input',()=>renderHistory());$('from').addEventListener('change',()=>renderHistory());$('to').addEventListener('change',()=>renderHistory());
+function download(name,content,type){const blob=new Blob([content],{type}),a=document.createElement('a'),u=URL.createObjectURL(blob);a.href=u;a.download=name;a.click();URL.revokeObjectURL(u)}
+$('exportJson').onclick=async()=>download('playback-logger-backup.json',JSON.stringify(await allEvents(),null,2),'application/json');
+$('exportCsv').onclick=async()=>{const rows=await allEvents(),cols=['watchedAt','title','channelName','videoId','url','source'];const csv=[cols.join(','),...rows.sort((a,b)=>a.watchedAt.localeCompare(b.watchedAt)).map(r=>cols.map(k=>'"'+String(r[k]??'').replace(/"/g,'""')+'"').join(','))].join('\r\n');download('youtube-watch-history.csv','\uFEFF'+csv,'text/csv;charset=utf-8')};
+$('clearData').onclick=async()=>{if(confirm('保存したすべての視聴履歴を削除します。この操作は取り消せません。')){await clearAll();$('importStatus').textContent='履歴を削除しました';await render();toast('履歴を削除しました')}};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id===b.dataset.tab));if(b.dataset.tab==='history')renderHistory()});
+(async()=>{await openDB();await render();if('serviceWorker'in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('./sw.js').catch(()=>{})})().catch(e=>toast('データベース初期化エラー：'+e.message));
+</script>
+</body></html>

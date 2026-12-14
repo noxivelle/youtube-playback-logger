@@ -1,0 +1,9 @@
+{
+  "name": "YouTube Playback Logger",
+  "short_name": "Playback Logger",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#101010",
+  "theme_color": "#171717",
+  "description": "Google TakeoutのYouTube視聴履歴を端末内で管理するアプリ"
+}
