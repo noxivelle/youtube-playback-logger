@@ -89,12 +89,25 @@ nav button{flex:1;max-width:180px;background:none;border:0;color:#aaa;padding:8p
 </nav>
 <div class="toast" id="toast"></div>
 <script>
-const DB_NAME='PlaybackLoggerDB', STORE='events';
+const DB_NAME='PlaybackLoggerDB', STORE='events', CHUNK_SIZE=250, PARSE_BATCH_SIZE=500;
 let db;
 const $=id=>document.getElementById(id);
+const yieldFrame=()=>new Promise(resolve=>setTimeout(resolve,0));
 function openDB(){return new Promise((resolve,reject)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>{const d=r.result;if(!d.objectStoreNames.contains(STORE)){const s=d.createObjectStore(STORE,{keyPath:'key'});s.createIndex('watchedAt','watchedAt')}};r.onsuccess=()=>{db=r.result;resolve(db)};r.onerror=()=>reject(r.error)})}
+function countEvents(){return new Promise((resolve,reject)=>{const r=db.transaction(STORE).objectStore(STORE).count();r.onsuccess=()=>resolve(r.result||0);r.onerror=()=>reject(r.error)})}
 function allEvents(){return new Promise((resolve,reject)=>{const r=db.transaction(STORE).objectStore(STORE).getAll();r.onsuccess=()=>resolve(r.result||[]);r.onerror=()=>reject(r.error)})}
-function putMany(rows){return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,'readwrite'),s=tx.objectStore(STORE);rows.forEach(x=>s.put(x));tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)})}
+function putChunk(rows){return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,'readwrite'),s=tx.objectStore(STORE);for(const x of rows){s.put(x)}tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error('IndexedDB transaction aborted'))})}
+async function putMany(rows,onProgress){
+ const total=rows.length;
+ for(let i=0;i<total;i+=CHUNK_SIZE){
+  const slice=rows.slice(i,i+CHUNK_SIZE);
+  await putChunk(slice);
+  if(typeof onProgress==='function'){
+   onProgress(Math.min(i+slice.length,total),total);
+  }
+  await yieldFrame();
+ }
+}
 function clearAll(){return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).clear();tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)})}
 function videoId(url){try{const u=new URL(url);if(u.hostname.includes('youtu.be'))return u.pathname.split('/').filter(Boolean)[0]||'';return u.searchParams.get('v')||u.pathname.split('/').filter(Boolean).pop()||''}catch{return ''}}
 function parseEntry(e){
@@ -166,6 +179,27 @@ function parseHtmlHistory(htmlText){
  }
  return rows;
 }
+async function parseJsonInBatches(parsed,onProgress){
+ const isBackup=parsed.length>0&&parsed[0]&&parsed[0].watchedAt&&parsed[0].key;
+ const rows=[];
+ const total=parsed.length;
+ for(let i=0;i<total;i+=PARSE_BATCH_SIZE){
+  const slice=parsed.slice(i,i+PARSE_BATCH_SIZE);
+  for(const item of slice){
+   if(isBackup){
+    if(item&&item.key&&item.watchedAt&&item.title)rows.push(item);
+   }else{
+    const entry=parseEntry(item);
+    if(entry)rows.push(entry);
+   }
+  }
+  if(typeof onProgress==='function'){
+   onProgress(Math.min(i+slice.length,total),total);
+  }
+  await yieldFrame();
+ }
+ return rows;
+}
 function fmt(d){return new Intl.DateTimeFormat('ja-JP',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).format(new Date(d))}
 function localDate(d){const x=new Date(d);return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`}
 function toast(t){const el=$('toast');el.textContent=t;el.style.display='block';setTimeout(()=>el.style.display='none',2800)}
@@ -187,7 +221,7 @@ async function renderHistory(data){data=data||await allEvents();const q=$('q').v
  $('historyList').innerHTML=filtered.length?filtered.slice(0,500).map(itemHTML).join(''):'<div class="empty">該当する履歴がありません</div>';
  if(filtered.length>500)$('resultCount').textContent+=`（表示は最新500件まで）`;
 }
-$('importFile').addEventListener('change',async ev=>{const f=ev.target.files[0];if(!f)return;$('importStatus').textContent='読み込み中…';try{const text=await f.text();const trimmed=text.replace(/^\uFEFF/,'').trim();const isHtml=/\.html?$/i.test(f.name)||trimmed.startsWith('<');let rows=[];if(isHtml){rows=parseHtmlHistory(trimmed)}else{const parsed=JSON.parse(trimmed);if(!Array.isArray(parsed))throw new Error('JSONの形式が配列ではありません');const isBackup=parsed.length>0&&parsed[0].watchedAt&&parsed[0].key;rows=isBackup?parsed.filter(x=>x&&x.key&&x.watchedAt&&x.title):parsed.map(parseEntry).filter(Boolean)}if(!rows.length)throw new Error('視聴履歴が見つかりません。watch-history.html または watch-history.json を選択してください');const before=(await allEvents()).length;await putMany(rows);const after=(await allEvents()).length;const added=after-before;$('importStatus').textContent=`取り込み完了：対象 ${rows.length.toLocaleString()} 件／新規追加 ${added.toLocaleString()} 件／重複など ${Math.max(0,rows.length-added).toLocaleString()} 件`;toast(`${added}件の履歴を追加しました`);await render()}catch(err){$('importStatus').textContent='エラー：'+err.message;toast('ファイルを読み込めませんでした')}ev.target.value=''});
+$('importFile').addEventListener('change',async ev=>{const f=ev.target.files[0];if(!f)return;$('importFile').disabled=true;$('importStatus').textContent='読み込み中…';try{const text=await f.text();const trimmed=text.replace(/^\uFEFF/,'').trim();const isHtml=/\.html?$/i.test(f.name)||trimmed.startsWith('<');let rows=[];if(isHtml){$('importStatus').textContent='HTMLを解析中…';await yieldFrame();rows=parseHtmlHistory(trimmed)}else{$('importStatus').textContent='JSONを解析中…';await yieldFrame();const parsed=JSON.parse(trimmed);if(!Array.isArray(parsed))throw new Error('JSONの形式が配列ではありません');rows=await parseJsonInBatches(parsed,(done,total)=>{$('importStatus').textContent=`解析中… ${done.toLocaleString()} / ${total.toLocaleString()} 件`})}if(!rows.length)throw new Error('視聴履歴が見つかりません。watch-history.html または watch-history.json を選択してください');const before=await countEvents();await putMany(rows,(done,total)=>{$('importStatus').textContent=`端末に保存中… ${done.toLocaleString()} / ${total.toLocaleString()} 件`});const after=await countEvents();const added=after-before;$('importStatus').textContent=`取り込み完了：対象 ${rows.length.toLocaleString()} 件／新規追加 ${added.toLocaleString()} 件／重複など ${Math.max(0,rows.length-added).toLocaleString()} 件`;toast(`${added}件の履歴を追加しました`);await render()}catch(err){$('importStatus').textContent='エラー：'+err.message;toast('ファイルを読み込めませんでした')}finally{$('importFile').disabled=false;ev.target.value=''}});
 $('q').addEventListener('input',()=>renderHistory());$('from').addEventListener('change',()=>renderHistory());$('to').addEventListener('change',()=>renderHistory());
 function download(name,content,type){const blob=new Blob([content],{type}),a=document.createElement('a'),u=URL.createObjectURL(blob);a.href=u;a.download=name;a.click();URL.revokeObjectURL(u)}
 $('exportJson').onclick=async()=>download('playback-logger-backup.json',JSON.stringify(await allEvents(),null,2),'application/json');
