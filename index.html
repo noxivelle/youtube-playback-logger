@@ -99,7 +99,7 @@ function clearAll(){return new Promise((resolve,reject)=>{const tx=db.transactio
 function videoId(url){try{const u=new URL(url);if(u.hostname.includes('youtu.be'))return u.pathname.split('/').filter(Boolean)[0]||'';return u.searchParams.get('v')||u.pathname.split('/').filter(Boolean).pop()||''}catch{return ''}}
 function parseEntry(e){
  if(!e||!e.time||!e.title)return null;
- const raw=String(e.title).replace(/^﻿/,'').trim();
+ const raw=String(e.title).replace(/^\uFEFF/,'').trim();
  const url=e.titleUrl||'';
  if(!url)return null;
  const title=raw
@@ -149,7 +149,7 @@ function parseHtmlHistory(htmlText){
   const vidLink=links.find(a=>/youtube\.com\/(watch|shorts\/)|youtu\.be\//i.test(a.href));
   if(!vidLink)continue;
   const chLink=links.find(a=>a!==vidLink&&/youtube\.com\/(channel\/|@|c\/|user\/)/i.test(a.href));
-  const rawTitle=(vidLink.textContent||'').replace(/^﻿/,'').trim();
+  const rawTitle=(vidLink.textContent||'').replace(/^\uFEFF/,'').trim();
   const title=rawTitle.replace(/^(Watched|視聴しました|視聴した)\s*/i,'').trim()||rawTitle;
   if(!title)continue;
   const url=vidLink.href;
@@ -187,12 +187,11 @@ async function renderHistory(data){data=data||await allEvents();const q=$('q').v
  $('historyList').innerHTML=filtered.length?filtered.slice(0,500).map(itemHTML).join(''):'<div class="empty">該当する履歴がありません</div>';
  if(filtered.length>500)$('resultCount').textContent+=`（表示は最新500件まで）`;
 }
-$('importFile').addEventListener('change',async ev=>{const f=ev.target.files[0];if(!f)return;$('importStatus').textContent='読み込み中…';try{const text=await f.text();const trimmed=text.replace(/^﻿/,'').trim();const isHtml=/\.html?$/i.test(f.name)||trimmed.startsWith('<');let rows=[];if(isHtml){rows=parseHtmlHistory(trimmed)}else{const parsed=JSON.parse(trimmed);if(!Array.isArray(parsed))throw new Error('JSONの形式が配列ではありません');const isBackup=parsed.length>0&&parsed[0].watchedAt&&parsed[0].key;rows=isBackup?parsed.filter(x=>x&&x.key&&x.watchedAt&&x.title):parsed.map(parseEntry).filter(Boolean)}if(!rows.length)throw new Error('視聴履歴が見つかりません。watch-history.html または watch-history.json を選択してください');const before=(await allEvents()).length;await putMany(rows);const after=(await allEvents()).length;const added=after-before;$('importStatus').textContent=`取り込み完了：対象 ${rows.length.toLocaleString()} 件／新規追加 ${added.toLocaleString()} 件／重複など ${Math.max(0,rows.length-added).toLocaleString()} 件`;toast(`${added}件の履歴を追加しました`);await render()}catch(err){$('importStatus').textContent='エラー：'+err.message;toast('ファイルを読み込めませんでした')}ev.target.value=''});
+$('importFile').addEventListener('change',async ev=>{const f=ev.target.files[0];if(!f)return;$('importStatus').textContent='読み込み中…';try{const text=await f.text();const trimmed=text.replace(/^\uFEFF/,'').trim();const isHtml=/\.html?$/i.test(f.name)||trimmed.startsWith('<');let rows=[];if(isHtml){rows=parseHtmlHistory(trimmed)}else{const parsed=JSON.parse(trimmed);if(!Array.isArray(parsed))throw new Error('JSONの形式が配列ではありません');const isBackup=parsed.length>0&&parsed[0].watchedAt&&parsed[0].key;rows=isBackup?parsed.filter(x=>x&&x.key&&x.watchedAt&&x.title):parsed.map(parseEntry).filter(Boolean)}if(!rows.length)throw new Error('視聴履歴が見つかりません。watch-history.html または watch-history.json を選択してください');const before=(await allEvents()).length;await putMany(rows);const after=(await allEvents()).length;const added=after-before;$('importStatus').textContent=`取り込み完了：対象 ${rows.length.toLocaleString()} 件／新規追加 ${added.toLocaleString()} 件／重複など ${Math.max(0,rows.length-added).toLocaleString()} 件`;toast(`${added}件の履歴を追加しました`);await render()}catch(err){$('importStatus').textContent='エラー：'+err.message;toast('ファイルを読み込めませんでした')}ev.target.value=''});
 $('q').addEventListener('input',()=>renderHistory());$('from').addEventListener('change',()=>renderHistory());$('to').addEventListener('change',()=>renderHistory());
 function download(name,content,type){const blob=new Blob([content],{type}),a=document.createElement('a'),u=URL.createObjectURL(blob);a.href=u;a.download=name;a.click();URL.revokeObjectURL(u)}
 $('exportJson').onclick=async()=>download('playback-logger-backup.json',JSON.stringify(await allEvents(),null,2),'application/json');
-$('exportCsv').onclick=async()=>{const rows=await allEvents(),cols=['watchedAt','title','channelName','videoId','url','source'];const csv=[cols.join(','),...rows.sort((a,b)=>a.watchedAt.localeCompare(b.watchedAt)).map(r=>cols.map(k=>'"'+String(r[k]??'').replace(/"/g,'""')+'"').join(','))].join('
-');download('youtube-watch-history.csv','﻿'+csv,'text/csv;charset=utf-8')};
+$('exportCsv').onclick=async()=>{const rows=await allEvents(),cols=['watchedAt','title','channelName','videoId','url','source'];const csv=[cols.join(','),...rows.sort((a,b)=>a.watchedAt.localeCompare(b.watchedAt)).map(r=>cols.map(k=>'"'+String(r[k]??'').replace(/"/g,'""')+'"').join(','))].join('\r\n');download('youtube-watch-history.csv','\uFEFF'+csv,'text/csv;charset=utf-8')};
 $('clearData').onclick=async()=>{if(confirm('保存したすべての視聴履歴を削除します。この操作は取り消せません。')){await clearAll();$('importStatus').textContent='履歴を削除しました';await render();toast('履歴を削除しました')}};
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id===b.dataset.tab));if(b.dataset.tab==='history')renderHistory()});
 (async()=>{await openDB();await render();if('serviceWorker'in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('./sw.js').catch(()=>{})})().catch(e=>toast('データベース初期化エラー：'+e.message));
